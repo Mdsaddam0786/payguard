@@ -13,6 +13,7 @@
     "start": "node --env-file=.env dist/src/server.js",
     "worker": "tsx --env-file=.env src/worker.ts",
     "reconcile": "tsx --env-file=.env scripts/reconcile.ts",
+    "load": "tsx load/run.ts",
     "migrate": "tsx --env-file=.env scripts/migrate.ts",
     "merchant:create": "tsx --env-file=.env scripts/create-merchant.ts",
     "test": "vitest run",

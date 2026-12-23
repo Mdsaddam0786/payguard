@@ -1,0 +1,282 @@
+{
+  "env": {
+    "date": "2026-12-23T18:09:56.680Z",
+    "cpu": "Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz (4 logical cores)",
+    "ram_gb": 8,
+    "os": "win32 x64",
+    "node": "v24.15.0",
+    "postgres": "16.14",
+    "setup": "1 API process + 1 worker process (4 inbox loops) + Postgres in Docker, all on one machine; mock gateway with 50 ms simulated latency"
+  },
+  "results": [
+    {
+      "key": "storm",
+      "title": "Duplicate storm: the same webhook 500x at once",
+      "metrics": {
+        "concurrent deliveries": 500,
+        "webhook latency p50 / p95 / p99 (ms)": "1324 / 1472 / 1474",
+        "all accepted in (ms)": 1625
+      },
+      "checks": [
+        {
+          "name": "HTTP 200 responses",
+          "expected": 500,
+          "actual": 500,
+          "ok": true
+        },
+        {
+          "name": "responses saying \"first time seen\"",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "inbox rows stored",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "payment status",
+          "expected": "captured",
+          "actual": "captured",
+          "ok": true
+        },
+        {
+          "name": "ledger rows (2 per capture)",
+          "expected": 2,
+          "actual": 2,
+          "ok": true
+        },
+        {
+          "name": "ledger debits = credits",
+          "expected": "49900",
+          "actual": "49900",
+          "ok": true
+        },
+        {
+          "name": "payments with a wrong number of ledger rows",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "merchant notifications created",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "merchant deliveries received",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        }
+      ],
+      "measuredAt": "2026-12-23T18:03:18.738Z"
+    },
+    {
+      "key": "samekey",
+      "title": "Same idempotency key from 100 concurrent clients",
+      "metrics": {
+        "concurrent requests": 100,
+        "201 (created or replayed) / 409 (in progress)": "49 / 51",
+        "latency p50 / p95 (ms)": "362 / 404"
+      },
+      "checks": [
+        {
+          "name": "payments created",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "gateway orders created",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "distinct payment ids returned",
+          "expected": 1,
+          "actual": 1,
+          "ok": true
+        },
+        {
+          "name": "responses other than 201/409",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "retries after completion that replayed (201)",
+          "expected": 100,
+          "actual": 100,
+          "ok": true
+        }
+      ],
+      "measuredAt": "2026-12-23T18:03:21.333Z"
+    },
+    {
+      "key": "steady",
+      "title": "1000 payments at a steady 100 req/s, then 1000 capture webhooks",
+      "metrics": {
+        "create payment p50 / p95 / p99 (ms)": "73 / 112 / 150",
+        "achieved rate (req/s)": 99,
+        "webhook intake p50 / p95 / p99 (ms)": "10 / 53 / 73",
+        "worker lag after the last webhook (ms)": 3784,
+        "all captured within (s) of the first webhook": "8.8"
+      },
+      "checks": [
+        {
+          "name": "create payment errors",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "webhook errors",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "payments captured",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        },
+        {
+          "name": "ledger rows (2 per capture)",
+          "expected": 2000,
+          "actual": 2000,
+          "ok": true
+        },
+        {
+          "name": "ledger debits = credits",
+          "expected": "49900000",
+          "actual": "49900000",
+          "ok": true
+        },
+        {
+          "name": "payments with a wrong number of ledger rows",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "distinct merchant deliveries",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        }
+      ],
+      "measuredAt": "2026-12-23T18:08:49.436Z"
+    },
+    {
+      "key": "killworker",
+      "title": "Worker killed (SIGKILL) mid-run with 1000 events, then restarted",
+      "metrics": {
+        "events processed when killed": 304,
+        "processed while the worker was down": 0,
+        "all events processed after restart (ms)": 5878,
+        "backlog drain rate after restart (events/s)": 118,
+        "all merchant deliveries after restart (ms)": 58288,
+        "duplicate merchant deliveries (at-least-once)": 0
+      },
+      "checks": [
+        {
+          "name": "webhooks accepted",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        },
+        {
+          "name": "events processed",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        },
+        {
+          "name": "events failed",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "payments captured",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        },
+        {
+          "name": "ledger rows (2 per capture)",
+          "expected": 2000,
+          "actual": 2000,
+          "ok": true
+        },
+        {
+          "name": "ledger debits = credits",
+          "expected": "49900000",
+          "actual": "49900000",
+          "ok": true
+        },
+        {
+          "name": "payments with a wrong number of ledger rows",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "merchant notifications (1 per payment)",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        },
+        {
+          "name": "distinct merchant deliveries",
+          "expected": 1000,
+          "actual": 1000,
+          "ok": true
+        }
+      ],
+      "measuredAt": "2026-12-23T18:09:56.637Z"
+    },
+    {
+      "key": "outage",
+      "title": "Merchant endpoint down for 120 s with 200 notifications queued",
+      "metrics": {
+        "failed delivery attempts during the outage": 1000,
+        "all delivered after the endpoint came back (s)": "44.8",
+        "max attempts for one notification": 6
+      },
+      "checks": [
+        {
+          "name": "delivered during the outage",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "notifications delivered",
+          "expected": 200,
+          "actual": 200,
+          "ok": true
+        },
+        {
+          "name": "dead-lettered",
+          "expected": 0,
+          "actual": 0,
+          "ok": true
+        },
+        {
+          "name": "distinct merchant deliveries",
+          "expected": 200,
+          "actual": 200,
+          "ok": true
+        }
+      ],
+      "measuredAt": "2026-12-23T18:06:49.431Z"
+    }
+  ]
+}

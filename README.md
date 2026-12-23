@@ -3,7 +3,7 @@
 Payment reliability engine for Node.js apps: **no double charges, no lost webhooks, no mismatched records.**
 Works with Razorpay (test mode) and a built-in mock gateway for tests and load tests.
 
-> Status: **Week 3 of 4**: idempotent payments and refunds, deduplicated webhook inbox, payment state machine, double-entry ledger, transactional outbox with signed merchant webhooks, nightly reconciliation. See [PLAN.md](PLAN.md).
+> Status: **Week 4 of 4**: idempotent payments and refunds, deduplicated webhook inbox, payment state machine, double-entry ledger, transactional outbox with signed merchant webhooks, reconciliation, metrics, and **measured load and chaos results** (below). See [PLAN.md](PLAN.md).
 
 ## Architecture (so far)
 
@@ -27,6 +27,7 @@ npm run dev                   # API on http://localhost:4000
 npm run worker                # inbox events + merchant webhook delivery (run 1 or more)
 npm run reconcile             # compare the last 24h with the gateway (schedule nightly)
 npm test                      # uses a separate payguard_test database
+npm run load                  # load + chaos tests on real processes (~4 min), writes load/RESULTS.md
 ```
 
 ## API
@@ -42,6 +43,7 @@ npm test                      # uses a separate payguard_test database
 | `GET` | `/v1/events?status=dead` | Merchant notifications and their delivery status (dead-letter queue) |
 | `POST` | `/v1/events/:id/replay` | Re-send an event, e.g. after the merchant fixed their endpoint |
 | `GET` | `/health` | Database check |
+| `GET` | `/metrics` | Prometheus format: HTTP counts and latency, inbox/outbox by status, retries, dead-letter size, worker lag. Bearer-protected if `METRICS_TOKEN` is set |
 
 ### Idempotency rules
 | Situation | Response |
@@ -82,6 +84,25 @@ Retries: 5s, 10s, 20s… up to 1h, 8 attempts, then `dead` (replayable).
 - Tampered or replayed (old timestamp) merchant webhooks are rejected by the verifier
 - A **lost capture webhook** is found by reconciliation and repaired through the normal pipeline, once, even if reconciliation runs twice
 
+## Load and chaos test results
+
+Measured with `npm run load` ([load/run.ts](load/run.ts)): the API and the worker run as **separate OS processes**, the script is the client, the fake merchant and the chaos monkey, and **every check is verified in the database**, not just from HTTP codes.
+Machine: Intel i3-1005G1 laptop (4 logical cores, 8 GB RAM), Windows, Postgres 16 in Docker, 1 API process + 1 worker process (4 inbox loops). The gateway is the mock with **50 ms simulated latency**, because Razorpay test mode can't take this load. Full tables: [load/RESULTS.md](load/RESULTS.md). Ranges are from 5 runs.
+
+| Scenario | Result |
+|---|---|
+| **Duplicate storm:** the same capture webhook 500x at once | Stored once, applied once, 2 ledger rows, 1 merchant notification. All 500 answered 200 in ~1.6 s |
+| **Same idempotency key** from 100 concurrent clients | 1 payment, 1 gateway order, 1 payment id returned; the rest got 409 (in progress) or a replay |
+| **1,000 payments at 100 req/s** | 0 errors. Latency p50 **73 ms** (incl. the 50 ms gateway), p95 99–185 ms, p99 143–318 ms (one outlier run: 2.1 s) |
+| **1,000 capture webhooks at 200 req/s** | Intake p50 ~10 ms, p95 40–98 ms. All 1,000 captured, ledger balanced, 1,000 distinct merchant deliveries |
+| **Worker SIGKILLed** after ~300 of 1,000 events, then restarted | **0 events lost, 0 applied twice**, 0 failed; backlog drained at ~120 events/s; ledger balanced |
+| **Merchant endpoint down for 120 s** (200 notifications) | 0 delivered during the outage, 0 dead-lettered; all 200 delivered within 5–45 s of the endpoint coming back |
+
+**What the numbers taught me**
+- One inbox loop per worker gave ~60 events/s and 11 s of lag after 1,000 webhooks. Running 4 loops per process (safe because of `SKIP LOCKED`) cut the lag to ~3.7 s.
+- After a worker crash mid-delivery, those notifications wait for the 60 s lease to expire, so the last merchant delivery can arrive ~1 minute late. That is the cost of "no locks held during HTTP calls"; a shorter lease (still above the 10 s HTTP timeout) would shrink it.
+- Exponential backoff means recovery after an outage depends on where each event is in its schedule (5–45 s here): fewer wasted calls during the outage, slightly slower recovery.
+- The 500-duplicate storm queues behind the API's 20 database connections (p95 ~1.5 s), but nothing is applied twice.
 ## Design decisions
 - **Store-then-process webhooks:** verify, save, return 200. Processing happens in a worker, so slow logic never makes the gateway time out and redeliver.
 - **Dedupe by a UNIQUE constraint** on `(gateway, gateway_event_id)` and on `(merchant_id, idempotency key)`: race-safe, unlike "check, then insert".
@@ -102,4 +123,5 @@ Retries: 5s, 10s, 20s… up to 1h, 8 attempts, then `dead` (replayable).
 - Webhook signing secrets can't be rotated yet.
 
 ## Roadmap
-Week 3: E-Commerce API as the first real client (pending: repo location) · Week 4: k6 load and chaos tests, deploy, results.
+Next: deploy (API + worker on Render/Railway, Postgres on Neon), E-Commerce API as the first real client, demo video.
+Later: refund reconciliation, secret rotation, gateway fees in the ledger, multi-gateway routing, Kafka for the inbox at higher volume.

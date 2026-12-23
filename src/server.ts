@@ -6,7 +6,7 @@ import { createGateway } from './gateway';
 async function main() {
   const cfg = loadConfig();
   const pool = createPool(cfg.DATABASE_URL);
-  const app = buildApp({ pool, gateway: createGateway(cfg) });
+  const app = buildApp({ pool, gateway: createGateway(cfg), logger: { level: cfg.LOG_LEVEL }, metricsToken: cfg.METRICS_TOKEN });
 
   const shutdown = async () => {
     await app.close();

@@ -43,8 +43,8 @@ async function main() {
     }
   };
 
-  console.log('worker started (inbox + outbox)');
-  await Promise.all([inboxLoop(), outboxLoop()]);
+  console.log(`worker started (${cfg.WORKER_CONCURRENCY} inbox loops + outbox)`);
+  await Promise.all([...Array.from({ length: cfg.WORKER_CONCURRENCY }, inboxLoop), outboxLoop()]);
   await pool.end();
   console.log('worker stopped');
 }
