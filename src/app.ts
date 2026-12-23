@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { Pool } from 'pg';
 import { ZodError } from 'zod';
 import { PaymentGateway } from './gateway';
+import { eventRoutes } from './routes/events';
 import { paymentRoutes } from './routes/payments';
 import { refundRoutes } from './routes/refunds';
 import { webhookRoutes } from './routes/webhooks';
@@ -26,5 +27,6 @@ export function buildApp(deps: { pool: Pool; gateway: PaymentGateway; logger?: b
   paymentRoutes(app, deps);
   refundRoutes(app, deps);
   webhookRoutes(app, deps);
+  eventRoutes(app, deps);
   return app;
 }

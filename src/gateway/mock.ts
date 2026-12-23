@@ -54,6 +54,15 @@ export class MockGateway implements PaymentGateway {
     return { refundId: `rfnd_mock_${randomBytes(8).toString('hex')}` };
   }
 
+  /** Test helper: set what the gateway "really" has, to simulate lost webhooks and orphans. */
+  setGatewayPayment(p: GatewayPayment) {
+    this.payments.set(p.paymentId, p);
+  }
+
+  async listPayments(_from: Date, _to: Date): Promise<GatewayPayment[]> {
+    return [...this.payments.values()];
+  }
+
   parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): WebhookEvent {
     return parseRazorpayWebhook(rawBody, headers, this.secret);
   }

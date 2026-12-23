@@ -47,6 +47,8 @@ export interface PaymentGateway {
   verifyCheckoutSignature(orderId: string, paymentId: string, signature: string): boolean;
   fetchPayment(paymentId: string): Promise<GatewayPayment>;
   createRefund(paymentId: string, amount: number): Promise<{ refundId: string }>;
+  /** All payments the gateway has in a time window: the source of truth for reconciliation. */
+  listPayments(from: Date, to: Date): Promise<GatewayPayment[]>;
   /** Verifies the webhook signature on the RAW body and normalizes the event. Throws WebhookSignatureError. */
   parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): WebhookEvent;
 }

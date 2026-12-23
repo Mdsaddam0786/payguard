@@ -1,6 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { WebhookEvent } from './gateway';
 import { postCapture, postRefund } from './ledger';
+import { enqueueMerchantEvent, paymentData } from './outbox';
 import { decide, PaymentStatus } from './state-machine';
 
 /** Transient problem (e.g. the webhook arrived before our own write): retry later with backoff. */
@@ -43,13 +44,16 @@ async function handlePaymentEvent(client: PoolClient, ev: InboxRow): Promise<Out
   const decision = decide(p.status, target);
   if (decision !== 'apply') return { status: 'ignored', note: `${p.status} -> ${target}: ${decision}` };
 
-  await client.query(
-    `UPDATE payments SET status = $2, gateway_payment_id = COALESCE($3, gateway_payment_id), updated_at = now() WHERE id = $1`,
+  const updated = await client.query(
+    `UPDATE payments SET status = $2, gateway_payment_id = COALESCE($3, gateway_payment_id), updated_at = now()
+      WHERE id = $1 RETURNING *`,
     [p.id, target, e.paymentId ?? null],
   );
   if (target === 'captured') {
     await postCapture(client, { id: p.id, merchant_id: p.merchant_id, gateway: p.gateway, amount: Number(p.amount) }, ev.id);
   }
+  // Same transaction: the merchant is told if and only if the change commits.
+  await enqueueMerchantEvent(client, p.merchant_id, `payment.${target}`, paymentData(updated.rows[0]));
   return { status: 'processed', note: `${p.status} -> ${target}` };
 }
 
@@ -67,6 +71,12 @@ async function handleRefundEvent(client: PoolClient, ev: InboxRow): Promise<Outc
   if (e.type === 'refund.failed') {
     if (r.status === 'processed' || r.status === 'failed') return { status: 'ignored', note: `refund already ${r.status}` };
     await client.query(`UPDATE refunds SET status = 'failed', updated_at = now() WHERE id = $1`, [r.id]);
+    await enqueueMerchantEvent(client, pay.merchant_id, 'refund.failed', {
+      refund_id: String(r.id),
+      amount: Number(r.amount),
+      gateway_refund_id: r.gateway_refund_id,
+      payment: paymentData(pay),
+    });
     return { status: 'processed', note: 'refund failed, amount released' };
   }
 
@@ -82,8 +92,17 @@ async function handleRefundEvent(client: PoolClient, ev: InboxRow): Promise<Outc
     [pay.id],
   );
   const newStatus = Number(done.rows[0].total) >= Number(pay.amount) ? 'refunded' : 'partially_refunded';
-  await client.query('UPDATE payments SET status = $2, updated_at = now() WHERE id = $1', [pay.id, newStatus]);
+  const updatedPay = await client.query('UPDATE payments SET status = $2, updated_at = now() WHERE id = $1 RETURNING *', [
+    pay.id,
+    newStatus,
+  ]);
   await postRefund(client, { id: pay.id, merchant_id: pay.merchant_id, gateway: pay.gateway }, { id: r.id, amount: Number(r.amount) }, ev.id);
+  await enqueueMerchantEvent(client, pay.merchant_id, 'refund.processed', {
+    refund_id: String(r.id),
+    amount: Number(r.amount),
+    gateway_refund_id: r.gateway_refund_id,
+    payment: paymentData(updatedPay.rows[0]),
+  });
   return { status: 'processed', note: `${pay.status} -> ${newStatus}` };
 }
 

@@ -58,6 +58,19 @@ export class RazorpayGateway implements PaymentGateway {
     return { refundId: r.id };
   }
 
+  async listPayments(from: Date, to: Date): Promise<GatewayPayment[]> {
+    const all: GatewayPayment[] = [];
+    const fromS = Math.floor(from.getTime() / 1000);
+    const toS = Math.floor(to.getTime() / 1000);
+    for (let skip = 0; ; skip += 100) {
+      const page = await this.call<{ items: { id: string; order_id: string; status: GatewayPayment['status']; amount: number }[] }>(
+        `/payments?from=${fromS}&to=${toS}&count=100&skip=${skip}`,
+      );
+      all.push(...page.items.map((p) => ({ paymentId: p.id, orderId: p.order_id, status: p.status, amount: p.amount })));
+      if (page.items.length < 100) return all;
+    }
+  }
+
   parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): WebhookEvent {
     return parseRazorpayWebhook(rawBody, headers, this.webhookSecret);
   }

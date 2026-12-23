@@ -6,7 +6,8 @@ import { hmacSha256, newApiKey, sha256 } from '../src/crypto';
 import { MockGateway } from '../src/gateway/mock';
 import { processNextEvent } from '../src/processor';
 
-const TABLES = 'ledger_entries, refunds, inbox_events, idempotency_keys, payments, merchants';
+const TABLES =
+  'reconciliation_mismatches, reconciliation_runs, outbox, ledger_entries, refunds, inbox_events, idempotency_keys, payments, merchants';
 
 /** Creates the test database if missing, migrates it and empties the tables. */
 export async function setupTestDb(): Promise<Pool> {
@@ -29,11 +30,11 @@ export async function resetDb(pool: Pool) {
   await pool.query(`TRUNCATE ${TABLES} RESTART IDENTITY CASCADE`);
 }
 
-export async function createMerchant(pool: Pool, name = 'test-merchant') {
+export async function createMerchant(pool: Pool, name = 'test-merchant', webhook?: { url: string; secret: string }) {
   const apiKey = newApiKey();
   const { rows } = await pool.query<{ id: string }>(
-    'INSERT INTO merchants (name, api_key_hash) VALUES ($1, $2) RETURNING id',
-    [name, sha256(apiKey)],
+    'INSERT INTO merchants (name, api_key_hash, webhook_url, webhook_secret) VALUES ($1, $2, $3, $4) RETURNING id',
+    [name, sha256(apiKey), webhook?.url ?? null, webhook?.secret ?? null],
   );
   return { id: rows[0].id, apiKey };
 }
