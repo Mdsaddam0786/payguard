@@ -3,6 +3,8 @@ import { Pool } from 'pg';
 import { ZodError } from 'zod';
 import { PaymentGateway } from './gateway';
 import { paymentRoutes } from './routes/payments';
+import { refundRoutes } from './routes/refunds';
+import { webhookRoutes } from './routes/webhooks';
 
 export function buildApp(deps: { pool: Pool; gateway: PaymentGateway; logger?: boolean }) {
   const app = Fastify({ logger: deps.logger ?? true });
@@ -22,5 +24,7 @@ export function buildApp(deps: { pool: Pool; gateway: PaymentGateway; logger?: b
   });
 
   paymentRoutes(app, deps);
+  refundRoutes(app, deps);
+  webhookRoutes(app, deps);
   return app;
 }

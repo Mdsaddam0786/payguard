@@ -3,7 +3,15 @@
 Payment reliability engine for Node.js apps: **no double charges, no lost webhooks, no mismatched records.**
 Works with Razorpay (test mode) and a built-in mock gateway for tests and load tests.
 
-> Status: **Week 1 of 4**: idempotent payment creation and checkout signature verification. See [PLAN.md](PLAN.md).
+> Status: **Week 2 of 4**: idempotent payments and refunds, deduplicated webhook inbox, payment state machine, double-entry ledger. See [PLAN.md](PLAN.md).
+
+## Architecture (so far)
+
+```
+client ──POST /v1/payments, /v1/refunds [Idempotency-Key]──► API ──► gateway (Razorpay test / mock)
+gateway ──webhook──► /webhooks/:gateway ── HMAC on raw body ──► inbox_events (UNIQUE event id) ──► 200
+worker  ── SKIP LOCKED, one event per transaction ──► state machine ──► payments + ledger_entries
+```
 
 ## Run locally
 
@@ -13,17 +21,20 @@ docker compose up -d          # Postgres on :5434, Redis on :6380
 npm install
 npm run migrate
 npm run merchant:create -- "E-Commerce API"   # prints an API key once
-npm run dev                   # http://localhost:4000
+npm run dev                   # API on http://localhost:4000
+npm run worker                # processes webhook events (run 1 or more)
 npm test                      # uses a separate payguard_test database
 ```
 
-## API (so far)
+## API
 
 | Method | Path | Notes |
 |---|---|---|
-| `POST` | `/v1/payments` | Needs `Authorization: Bearer <api key>` and `Idempotency-Key`. Body: `{ amount (paise), currency, merchant_order_ref }` |
-| `POST` | `/v1/payments/:id/verify` | Body: `{ gateway_payment_id, signature }`. Checks HMAC-SHA256 of `order_id|payment_id` in constant time |
+| `POST` | `/v1/payments` | `Authorization: Bearer <api key>` + `Idempotency-Key`. Body: `{ amount (paise), currency, merchant_order_ref }` |
+| `POST` | `/v1/payments/:id/verify` | Body: `{ gateway_payment_id, signature }`. HMAC-SHA256 of `order_id\|payment_id`, constant-time compare |
 | `GET` | `/v1/payments/:id` | Only the owning merchant can read it |
+| `POST` | `/v1/refunds` | `Idempotency-Key` required. Body: `{ payment_id, amount }`. Never more than the captured amount |
+| `POST` | `/webhooks/:gateway` | Gateway webhooks (Razorpay format). Signature checked on the raw body |
 | `GET` | `/health` | Database check |
 
 ### Idempotency rules
@@ -33,19 +44,35 @@ npm test                      # uses a separate payguard_test database
 | Same key, same body | Saved response replayed (`Idempotent-Replayed: true`), no second gateway call |
 | Same key, different body | `422` |
 | Same key, first request still running | `409`, client retries later |
+| Same key stuck `in_progress` for 60s+ (owner crashed) | One retry takes it over atomically |
 
-Race safety comes from the `PRIMARY KEY (merchant_id, key)` on `idempotency_keys`, not from "check, then insert".
-Tested: 20 concurrent requests with one key → **1 gateway call, 1 payment row**.
+### Payment state machine
+`created → authorized → captured` · `created/authorized → failed` · `failed → authorized/captured` (customer retried) · `captured → partially_refunded → refunded` (refund events).
+Late or duplicate events (e.g. `authorized` after `captured`) are recorded as `ignored`, never applied.
+
+## What the tests prove (26 tests, Vitest + real Postgres)
+- 20 concurrent payment requests with one key → **1 gateway call, 1 payment**
+- The same webhook delivered **50 times concurrently** → stored once, applied once, 2 ledger rows
+- `captured` arriving before `authorized` → still ends `captured`
+- An event for an order not saved yet → retried with backoff, then applied
+- **4 workers in parallel** over 10 events → each processed exactly once
+- Two concurrent 60% refunds → exactly one succeeds, one gateway call
+- The database rejects an unbalanced ledger transaction, and ledger rows can't be edited or deleted
 
 ## Design decisions
-- **Gateway call outside the DB transaction:** never hold a transaction (and its locks) open across a network call.
-- **API keys stored as sha256 hashes:** a database leak doesn't leak working keys.
-- **Amounts in paise (integers):** no floating-point money.
-- **Gateway adapter interface:** Razorpay, mock, and later Stripe, behind one contract.
+- **Store-then-process webhooks:** verify, save, return 200. Processing happens in a worker, so slow logic never makes the gateway time out and redeliver.
+- **Dedupe by a UNIQUE constraint** on `(gateway, gateway_event_id)` and on `(merchant_id, idempotency key)`: race-safe, unlike "check, then insert".
+- **`FOR UPDATE SKIP LOCKED`** lets several workers share one inbox table without double-processing.
+- **SAVEPOINT per event:** a failing event's partial writes are undone and it is rescheduled (exponential backoff + jitter, max 10 attempts). A crashed worker's whole transaction rolls back, so the event is simply picked up again.
+- **Lock order payment → refund** everywhere, to avoid deadlocks.
+- **Refunds in 3 steps** (reserve under a row lock → gateway call with no lock held → record), so no transaction stays open over the network.
+- **Double-entry ledger enforced by the database:** a deferred constraint trigger checks every transaction balances at COMMIT; another trigger makes the table append-only.
+- **Gateway call outside DB transactions, API keys stored as sha256, amounts in paise.**
 
 ## Known gaps (planned)
-- If saving fails *after* the gateway order is created, an orphan gateway order remains. Week 3 reconciliation finds these.
-- A key stuck `in_progress` after a crash needs an expiry/recovery rule. Week 2.
+- Orphan gateway orders/refunds when our save fails after the gateway call: Week 3 reconciliation finds them.
+- Gateway fees are not yet modelled in the ledger.
+- Merchants are not notified yet: Week 3 adds the transactional outbox and signed merchant webhooks.
 
 ## Roadmap
-Week 2: webhook inbox, state machine, ledger · Week 3: outbox, merchant webhooks, E-Commerce integration, reconciliation · Week 4: k6 load and chaos tests, deploy, results.
+Week 3: outbox, merchant webhooks, E-Commerce integration, reconciliation · Week 4: k6 load and chaos tests, deploy, results.

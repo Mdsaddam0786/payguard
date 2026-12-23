@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { createMerchant, setupTestDb, testApp } from './helpers';
+import { createMerchant, resetDb, setupTestDb, testApp } from './helpers';
 
 let pool: Pool;
 
@@ -12,7 +12,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE idempotency_keys, payments, merchants RESTART IDENTITY CASCADE');
+  await resetDb(pool);
 });
 
 const body = { amount: 49900, currency: 'INR', merchant_order_ref: 'order_1001' };

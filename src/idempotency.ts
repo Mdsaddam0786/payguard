@@ -1,5 +1,8 @@
 import { Pool, PoolClient } from 'pg';
 
+/** A request normally finishes in well under a second; 60s without completion means it crashed. */
+export const STALE_AFTER_SECONDS = 60;
+
 export type IdempotencyStart =
   | { kind: 'new' } // this request owns the key: do the work
   | { kind: 'replay'; code: number; body: unknown } // finished before: return the saved response
@@ -16,6 +19,7 @@ export async function startIdempotent(
   merchantId: string,
   key: string,
   requestHash: string,
+  staleAfterSeconds = STALE_AFTER_SECONDS,
 ): Promise<IdempotencyStart> {
   const inserted = await pool.query(
     `INSERT INTO idempotency_keys (merchant_id, key, request_hash)
@@ -25,6 +29,17 @@ export async function startIdempotent(
     [merchantId, key, requestHash],
   );
   if (inserted.rowCount === 1) return { kind: 'new' };
+
+  // Crash recovery: a key stuck 'in_progress' for too long means its owner died
+  // mid-request. Take it over atomically: the WHERE clause lets only one retry win.
+  const takenOver = await pool.query(
+    `UPDATE idempotency_keys SET created_at = now()
+      WHERE merchant_id = $1 AND key = $2 AND request_hash = $3
+        AND status = 'in_progress' AND created_at < now() - make_interval(secs => $4)
+      RETURNING key`,
+    [merchantId, key, requestHash, staleAfterSeconds],
+  );
+  if (takenOver.rowCount === 1) return { kind: 'new' };
 
   const { rows } = await pool.query<{
     request_hash: string;

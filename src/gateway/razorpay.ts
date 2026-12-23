@@ -1,5 +1,6 @@
 import { hmacSha256, safeEqualHex } from '../crypto';
-import { CreateOrderInput, GatewayOrder, GatewayPayment, PaymentGateway } from './types';
+import { parseRazorpayWebhook } from './razorpay-webhook';
+import { CreateOrderInput, GatewayOrder, GatewayPayment, PaymentGateway, WebhookEvent } from './types';
 
 const API = 'https://api.razorpay.com/v1';
 
@@ -7,7 +8,11 @@ const API = 'https://api.razorpay.com/v1';
 export class RazorpayGateway implements PaymentGateway {
   readonly name = 'razorpay';
 
-  constructor(private readonly keyId: string, private readonly keySecret: string) {}
+  constructor(
+    private readonly keyId: string,
+    private readonly keySecret: string,
+    private readonly webhookSecret: string,
+  ) {}
 
   private get authHeader() {
     return 'Basic ' + Buffer.from(`${this.keyId}:${this.keySecret}`).toString('base64');
@@ -43,5 +48,17 @@ export class RazorpayGateway implements PaymentGateway {
       `/payments/${encodeURIComponent(paymentId)}`,
     );
     return { paymentId: p.id, orderId: p.order_id, status: p.status, amount: p.amount };
+  }
+
+  async createRefund(paymentId: string, amount: number): Promise<{ refundId: string }> {
+    const r = await this.call<{ id: string }>(`/payments/${encodeURIComponent(paymentId)}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ amount }),
+    });
+    return { refundId: r.id };
+  }
+
+  parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): WebhookEvent {
+    return parseRazorpayWebhook(rawBody, headers, this.webhookSecret);
   }
 }
